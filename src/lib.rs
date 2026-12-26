@@ -1,16 +1,20 @@
-//! hz - a large-file-oriented archive format (v1).
+//! hz - a large-file-oriented archive format (v2, with v1 read-only support).
 //!
-//! Produces/reads `.hz` archives: sequential compressed blocks with a zstd
-//! compressed index and a trailing footer. Optimised for large files with
-//! parallel (de)compression and partial entry extraction.
+//! Produces/reads `.hz` archives: content-defined chunks (FastCDC) compressed
+//! with zstd, deduplicated via BLAKE3-256 hashes, with a zstd-compressed index
+//! and a trailing footer. Optimised for large files with append/update,
+//! deduplication, and bounded memory usage.
 
-mod block;
+mod chunk;
+mod chunker;
+pub mod compact;
 mod format;
 mod reader;
 mod writer;
 
-pub use block::Codec;
-pub use format::{Footer, Header, IndexEntry, Kind};
+pub use chunk::{Codec, blake3_hash, compress_chunk, decompress_chunk};
+pub use compact::compact;
+pub use format::{ChunkRef, Entry, Footer, HashAlgo, HeaderV2, Kind};
 pub use reader::Reader;
 pub use writer::Writer;
 
@@ -25,8 +29,6 @@ pub enum Error {
     Format(String),
     #[error("zstd: {0}")]
     Zstd(String),
-    #[error("xxhash: {0}")]
-    XxHash(String),
     #[error("path traversal rejected: {0}")]
     PathTraversal(String),
     #[error("archive incomplete: missing footer")]
