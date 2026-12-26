@@ -7,14 +7,18 @@
 
 mod chunk;
 mod chunker;
+mod crc32c;
 pub mod compact;
 mod format;
+mod karakuri;
 mod reader;
 mod writer;
 
 pub use chunk::{Codec, blake3_hash, compress_chunk, decompress_chunk};
 pub use compact::compact;
+pub use crc32c::crc32c_new;
 pub use format::{ChunkRef, Entry, Footer, HashAlgo, HeaderV2, Kind};
+pub use karakuri::{compress as karakuri_compress, decompress as karakuri_decompress, Level};
 pub use reader::Reader;
 pub use writer::Writer;
 
