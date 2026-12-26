@@ -112,6 +112,45 @@ hz test archive.hz
 Verifies the BLAKE3-256 of every chunk and the xxh64 of the index. Prints `ok`
 if all checks pass.
 
+## Benchmark: real macOS system log (1 MB)
+
+Measured against a real macOS system log extracted from `log show --last 10m`
+(1,048,576 bytes):
+
+```bash
+log show --last 10m 2>/dev/null | head -c 1048576 > real_mac.log
+tar -cf real.tar real_mac.log
+tar -czf real.tar.gz real_mac.log
+zip -q real.zip real_mac.log
+hz create real.hz real_mac.log
+```
+
+| Format | Size | Ratio to original |
+|--------|------|-------------------|
+| Original log | 1.0 MB | 1.00x |
+| tar | 1.0 MB | 1.00x |
+| tar.gz | 84 KB | 0.08x |
+| zip | 84 KB | 0.08x |
+| **hz (v2)** | **69 KB** | **0.07x** |
+
+`hz stat real.hz`:
+
+```
+version:         v2
+entries:         1
+chunks:          1
+dead chunks:     0 (0 bytes)
+logical size:    1048576 bytes
+storage size:    70568 bytes
+dedup ratio:     14.86x (storage/logical)
+avg chunk len:   1048576 bytes
+```
+
+`hz` (v2) is about 18% smaller than `tar.gz`/`zip` at **69 KB**, compressing 1 MB
+of system log 14.86x. Unlike tar+zstd which rewrites everything every time,
+hz uses content-defined chunking (FastCDC) plus BLAKE3-256 deduplication, so
+subsequent updates store only changed chunks.
+
 ## Binary format specification (v2)
 
 All multi-byte integers are little-endian.
