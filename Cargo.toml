@@ -4,6 +4,7 @@ version = "0.1.0"
 edition = "2021"
 description = "Fast custom binary archive CLI tool"
 license = "MIT"
+repository = "https://github.com/ryopc/hz"
 
 [lib]
 name = "hz"
