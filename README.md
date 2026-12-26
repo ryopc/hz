@@ -1,4 +1,4 @@
-# hyperz (hz)
+# hz
 
 大ファイル向けの高速アーカイブツール。形式 v1（`.hz`）。
 
@@ -14,7 +14,7 @@
 
 ```bash
 cargo build --release
-# ./target/release/hyperz が生成される
+# ./target/release/hz が生成される
 ```
 
 ## 使い方
@@ -22,7 +22,7 @@ cargo build --release
 ### アーカイブ作成
 
 ```bash
-hyperz create archive.hz file1.txt dir/ file2.bin
+hz create archive.hz file1.txt dir/ file2.bin
 ```
 
 複数のファイル・ディレクトリを指定可能。ディレクトリは再帰的に追加されます。
@@ -30,7 +30,7 @@ hyperz create archive.hz file1.txt dir/ file2.bin
 ### 一覧表示
 
 ```bash
-hyperz list archive.hz
+hz list archive.hz
 ```
 
 サイズ・パーミッション・種類・パスを表示します。
@@ -38,19 +38,19 @@ hyperz list archive.hz
 ### 展開
 
 ```bash
-hyperz extract archive.hz -o outdir
+hz extract archive.hz -o outdir
 ```
 
 `--force` で既存ファイルを上書きします（既定は拒否）。
 
 ```bash
-hyperz extract archive.hz -o outdir --force
+hz extract archive.hz -o outdir --force
 ```
 
 ### 整合性検証
 
 ```bash
-hyperz test archive.hz
+hz test archive.hz
 ```
 
 全ブロックの xxh64 と索引チェックサムを検証し、問題なければ `ok` を表示します。

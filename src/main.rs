@@ -7,7 +7,7 @@ use std::io::Write as _;
 use std::path::{Path, PathBuf};
 
 #[derive(Parser, Debug)]
-#[command(name = "hyperz", about = "Large-file-oriented archive tool (hz format v1)")]
+#[command(name = "hz", about = "Large-file-oriented archive tool (hz format v1)")]
 enum Cli {
     /// Create an archive from files/directories.
     Create {
