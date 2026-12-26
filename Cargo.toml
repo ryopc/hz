@@ -1,5 +1,5 @@
 [package]
-name = "hz"
+name = "hyperz"
 version = "0.1.0"
 edition = "2021"
 description = "Fast custom binary archive CLI tool"
