@@ -1,6 +1,6 @@
 [package]
 name = "hyperz"
-version = "0.1.0"
+version = "2.0.1"
 edition = "2021"
 description = "Fast custom binary archive CLI tool"
 license = "MIT"
@@ -17,6 +17,8 @@ path = "src/main.rs"
 [dependencies]
 zstd = "0.13"
 xxhash-rust = { version = "0.8", features = ["xxh64"] }
+blake3 = "1.5"
+fastcdc = "4"
 rayon = "1.10"
 clap = { version = "4", features = ["derive"] }
 walkdir = "2"
@@ -24,3 +26,4 @@ anyhow = "1"
 thiserror = "1"
 
 [dev-dependencies]
+tempfile = "3"
