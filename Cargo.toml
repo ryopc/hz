@@ -5,6 +5,10 @@ edition = "2021"
 description = "Fast custom binary archive CLI tool"
 license = "MIT"
 
+[lib]
+name = "hz"
+path = "src/lib.rs"
+
 [[bin]]
 name = "hz"
 path = "src/main.rs"
