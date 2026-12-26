@@ -198,6 +198,12 @@ fn extract_one(
     entry: &Entry,
     force: bool,
 ) -> Result<(), Error> {
+    if path.is_empty() && entry.kind == Kind::File {
+        return Err(Error::format(format!(
+            "invalid empty entry path in archive: {:?}",
+            entry.path
+        )));
+    }
     match entry.kind {
         Kind::Dir => {
             let dest = out.join(path);

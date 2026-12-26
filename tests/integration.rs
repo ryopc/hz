@@ -64,7 +64,7 @@ fn test_create_extract_byte_match_various_sizes() {
     let root = src_dir(&dir);
     let sizes: Vec<usize> = vec![0, 1, 4095, 4096, 4097, 10 * 1024 * 1024];
     for (i, &size) in sizes.iter().enumerate() {
-        let data: Vec<u8> = (0..size).map(|j| (j.wrapping_mul(31) % 251) as u8).collect();
+        let data: Vec<u8> = (0..size).map(|j| (j.wrapping_mul(31usize) % 251) as u8).collect();
         write_file(root.join(format!("file_{}.bin", i)), &data);
     }
 
@@ -178,7 +178,7 @@ fn test_dedup_duplicate_content() {
         .parse()
         .unwrap();
     let single = data.len() as u64;
-    assert_eq!(entries, 3); // root dir + 2 files
+    assert_eq!(entries, 2); // 2 files (root dir entry is skipped)
     assert!(
         storage <= single,
         "dedup failed: storage {} > single {} for two identical copies",
@@ -273,4 +273,37 @@ fn test_accepts_double_dot_filename_component() {
         .status()
         .unwrap();
     assert_eq!(read_file(&out.join("a..b.txt")), b"fine");
+}
+
+#[test]
+fn test_single_file_create_extract_roundtrip() {
+    // Passing a single file directly (not a directory) should use the file name
+    // as the entry path, not an empty string.
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let data: Vec<u8> = (0..10_000usize).map(|j| (j.wrapping_mul(31usize) % 251) as u8).collect();
+    let file_name = "single_file.bin";
+    write_file(root.join(file_name), &data);
+
+    let archive = dir.path().join("test.hz");
+    let writer = Writer::with_default_chunk_avg();
+    writer.create(&archive, &[root.join(file_name)]).unwrap();
+
+    // List should show the file name, not an empty path.
+    let out = run(&["list", archive.to_str().unwrap()]).output().unwrap();
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(text.contains(file_name), "list should contain {}, got: {}", file_name, text);
+
+    // Extract should succeed (no "Is a directory" error).
+    let extract_out = dir.path().join("out");
+    run(&[
+        "extract",
+        archive.to_str().unwrap(),
+        "-o",
+        extract_out.to_str().unwrap(),
+    ])
+    .status()
+    .unwrap();
+
+    assert_eq!(read_file(&extract_out.join(file_name)), data);
 }

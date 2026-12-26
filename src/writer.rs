@@ -406,11 +406,22 @@ fn collect_entries(inputs: &[PathBuf]) -> Result<Vec<PendingEntry>, Error> {
             let metadata = entry
                 .metadata()
                 .map_err(|e| Error::Io(std::io::Error::other(e.to_string())))?;
-            let rel = path
-                .strip_prefix(input_path)
-                .map(|p| p.to_path_buf())
-                .unwrap_or_else(|_| path.to_path_buf());
+            let rel = if path == input_path && metadata.is_file() {
+                path.file_name()
+                    .map(|s| PathBuf::from(s))
+                    .unwrap_or_else(|| path.to_path_buf())
+            } else {
+                path.strip_prefix(input_path)
+                    .map(|p| p.to_path_buf())
+                    .unwrap_or_else(|_| path.to_path_buf())
+            };
             let rel_str = rel.to_string_lossy().replace('\\', "/");
+
+            // Skip the archive root itself (e.g. when a single directory is passed,
+            // WalkDir yields it with an empty relative path).
+            if rel_str.is_empty() {
+                continue;
+            }
 
             if !is_safe_path(Path::new(&rel_str)) {
                 return Err(Error::PathTraversal(format!(
