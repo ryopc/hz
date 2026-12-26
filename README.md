@@ -13,8 +13,7 @@
 ## インストール
 
 ```bash
-cargo build --release
-# ./target/release/hz が生成される
+cargo install hyperz
 ```
 
 ## 使い方
