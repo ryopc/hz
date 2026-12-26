@@ -2,6 +2,8 @@
 name = "hz"
 version = "0.1.0"
 edition = "2021"
+description = "Fast custom binary archive CLI tool"
+license = "MIT"
 
 [[bin]]
 name = "hz"
