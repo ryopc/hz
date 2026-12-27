@@ -118,7 +118,7 @@ if all checks pass.
 
 ## Benchmark: real macOS system log (1 MB)
 
-Measured against a synthetic macOS system log (1,048,576 bytes):
+Measured against a real macOS system log (1,048,576 bytes):
 
 ```bash
 hz create real.hz real_mac.log
@@ -131,9 +131,9 @@ zip -q real.zip real_mac.log
 |--------|------|-------------------|
 | Original log | 1.0 MB | 1.00x |
 | tar | 1.0 MB | 1.00x |
-| tar.gz | 141 KB | 0.14x |
-| zip | 140 KB | 0.13x |
-| **hz (v2, hyperk)** | **118 KB** | **0.11x** |
+| tar.gz | 95.7 KB | 0.09x |
+| zip | 95.6 KB | 0.09x |
+| **hz (v2, hyperk)** | **58.1 KB** | **0.06x** |
 
 `hz stat real.hz`:
 
@@ -143,13 +143,13 @@ entries:         1
 chunks:          1
 dead chunks:     0 (0 bytes)
 logical size:    1048576 bytes
-storage size:    121182 bytes
-dedup ratio:     14.86x (storage/logical)
+storage size:    59473 bytes
+dedup ratio:     17.63x (storage/logical)
 avg chunk len:   1048576 bytes
 ```
 
-`hz` (v2, hyperk) is about **18% smaller** than `tar.gz`/`zip` at **118 KB**, compressing 1 MB
-of system log 8.45x. Unlike tar+zstd which rewrites everything every time,
+`hz` (v2, hyperk) is about **39% smaller** than `tar.gz`/`zip` at **58.1 KB**, compressing 1 MB
+of system log 17.63x. Unlike tar+zstd which rewrites everything every time,
 hz uses content-defined chunking (FastCDC) plus BLAKE3-256 deduplication, so
 subsequent updates store only changed chunks.
 
