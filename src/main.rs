@@ -1,9 +1,8 @@
 //! Command-line interface for hyperz (v2).
 
 use clap::Parser;
-use hz::{Entry, Error, Kind, Level, Reader, Writer};
+use hz::{Entry, Error, Kind, Reader, Writer};
 use std::fs::{self, File};
-use std::io::Read;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
@@ -52,32 +51,6 @@ enum Cli {
     Test {
         #[arg(value_name = "ARCHIVE")]
         archive: PathBuf,
-    },
-    /// Compress or decompress a single file with the Karakuri block format.
-    Karakuri {
-        #[command(subcommand)]
-        action: KcAction,
-    },
-}
-
-/// Karakuri sub-actions.
-#[derive(clap::Subcommand, Debug)]
-enum KcAction {
-    /// Compress a file into a Karakuri frame (.krz).
-    Compress {
-        #[arg(value_name = "INPUT")]
-        input: PathBuf,
-        #[arg(value_name = "OUTPUT")]
-        output: PathBuf,
-        #[arg(long, short = 'l', default_value = "default")]
-        level: String,
-    },
-    /// Decompress a Karakuri frame back to the original file.
-    Decompress {
-        #[arg(value_name = "INPUT")]
-        input: PathBuf,
-        #[arg(value_name = "OUTPUT")]
-        output: PathBuf,
     },
 }
 
@@ -210,61 +183,12 @@ impl CliRun for Cli {
                 println!("ok: {} ({} entries)", archive.display(), reader_entries(&archive)?);
                 Ok(())
             }
-            Cli::Karakuri { action } => match action {
-                KcAction::Compress { input, output, level } => {
-                    let level = parse_level(&level)?;
-                    let mut data = Vec::new();
-                    File::open(&input)
-                        .map_err(Error::Io)?
-                        .read_to_end(&mut data)
-                        .map_err(Error::Io)?;
-                    let compressed = hz::karakuri_compress(&data, level)
-                        .map_err(|e| Error::from(e))?;
-                    fs::write(&output, &compressed).map_err(Error::Io)?;
-                    eprintln!(
-                        "hz: karakuri compress {} -> {} ({} -> {} bytes, {:.1}x)",
-                        input.display(),
-                        output.display(),
-                        data.len(),
-                        compressed.len(),
-                        data.len() as f64 / compressed.len() as f64
-                    );
-                    Ok(())
-                }
-                KcAction::Decompress { input, output } => {
-                    let data = fs::read(&input).map_err(Error::Io)?;
-                    let decompressed = hz::karakuri_decompress(&data).map_err(|e| Error::from(e))?;
-                    fs::write(&output, &decompressed).map_err(Error::Io)?;
-                    eprintln!(
-                        "hz: karakuri decompress {} -> {} ({} -> {} bytes)",
-                        input.display(),
-                        output.display(),
-                        data.len(),
-                        decompressed.len()
-                    );
-                    Ok(())
-                }
-            },
         }
     }
 }
 
 fn reader_entries(archive: &Path) -> Result<usize, Error> {
     Ok(Reader::open(archive)?.entries().len())
-}
-
-fn parse_level(s: &str) -> Result<Level, Error> {
-    match s {
-        "fast" | "-1" => Ok(Level::Fast),
-        "default" | "" => Ok(Level::Default),
-        "mid" | "-m" => Ok(Level::Mid),
-        "high" | "-h" => Ok(Level::High),
-        "max" | "-x" => Ok(Level::Max),
-        _ => Err(Error::format(format!(
-            "unknown karakuri level: {} (fast/default/mid/high/max)",
-            s
-        ))),
-    }
 }
 
 fn extract_one(

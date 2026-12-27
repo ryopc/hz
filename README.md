@@ -175,7 +175,7 @@ All multi-byte integers are little-endian.
 +----------------------+
 ```
 
-- `codec`: `0` = uncompressed, `1` = zstd
+- `codec`: `0` = uncompressed, `1` = hyperk
 - Chunk hashes use BLAKE3-256; they serve as both the dedup key and corruption
   detection. The index position is held only in the footer (the commit point),
   so the header never needs rewriting.

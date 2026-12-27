@@ -401,10 +401,10 @@ fn block_decompress_v1(
     raw_len: u32,
     expected_xxh64: u64,
 ) -> Result<Vec<u8>, Error> {
-    let codec = Codec::from_byte(codec)?;
     let raw = match codec {
-        Codec::None => payload.to_vec(),
-        Codec::Zstd => zstd::stream::decode_all(&payload[..]).map_err(|e| Error::Zstd(e.to_string()))?,
+        0 => payload.to_vec(),
+        1 => zstd::stream::decode_all(&payload[..]).map_err(|e| Error::Zstd(e.to_string()))?,
+        b => return Err(Error::UnsupportedCodec(b)),
     };
     if raw.len() != raw_len as usize {
         return Err(Error::Format(format!(

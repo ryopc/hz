@@ -1,8 +1,8 @@
-//! Karakuri block compression format (§2–§8 of the spec).
+//! hyperk block compression format (§2–§8 of the spec).
 //!
 //! Frame layout (all little-endian):
 //!   File header (16 bytes):
-//!     [0..4]  magic "KRK1"
+//!     [0..4]  magic "HKP1"
 //!     [4]     version = 2
 //!     [5]     log2(block length)  (16..=22, default 20)
 //!     [6..8]  reserved = 0
@@ -22,7 +22,7 @@ use crate::Error;
 use rayon::prelude::*;
 use std::collections::HashMap;
 
-pub const MAGIC: &[u8; 4] = b"KRK1";
+pub const MAGIC: &[u8; 4] = b"HKP1";
 pub const VERSION: u8 = 2;
 pub const FILE_HEADER_SIZE: usize = 16;
 pub const BLOCK_HEADER_SIZE: usize = 13;
@@ -78,7 +78,7 @@ impl Default for Level {
 
 // ---- errors ----
 #[derive(Debug, thiserror::Error)]
-pub enum KarakuriError {
+pub enum HyperKError {
     #[error("bad magic")]
     BadMagic,
     #[error("unsupported version {0}")]
@@ -97,9 +97,9 @@ pub enum KarakuriError {
     Io(String),
 }
 
-impl From<KarakuriError> for Error {
-    fn from(e: KarakuriError) -> Self {
-        Error::format(format!("karakuri: {}", e))
+impl From<HyperKError> for Error {
+    fn from(e: HyperKError) -> Self {
+        Error::format(format!("hyperk: {}", e))
     }
 }
 
@@ -107,8 +107,8 @@ impl From<KarakuriError> for Error {
 // Frame encode / decode
 // =========================================================================
 
-/// Compress an entire buffer into a Karakuri frame.
-pub fn compress(data: &[u8], level: Level) -> Result<Vec<u8>, KarakuriError> {
+/// Compress an entire buffer into a hyperk frame.
+pub fn compress(data: &[u8], level: Level) -> Result<Vec<u8>, HyperKError> {
     let block_len = level.block_len();
     let nblocks = if data.is_empty() {
         0
@@ -117,7 +117,7 @@ pub fn compress(data: &[u8], level: Level) -> Result<Vec<u8>, KarakuriError> {
     };
 
     // Compress each block independently (in parallel), keep block order.
-    let block_results: Vec<Result<Block, KarakuriError>> = (0..nblocks)
+    let block_results: Vec<Result<Block, HyperKError>> = (0..nblocks)
         .into_par_iter()
         .map(|i| {
             let start = i * block_len;
@@ -156,25 +156,25 @@ pub fn compress(data: &[u8], level: Level) -> Result<Vec<u8>, KarakuriError> {
     Ok(out)
 }
 
-/// Decompress a Karakuri frame back into the original buffer.
-pub fn decompress(input: &[u8]) -> Result<Vec<u8>, KarakuriError> {
+/// Decompress a hyperk frame back into the original buffer.
+pub fn decompress(input: &[u8]) -> Result<Vec<u8>, HyperKError> {
     if input.len() < FILE_HEADER_SIZE {
-        return Err(KarakuriError::Truncated);
+        return Err(HyperKError::Truncated);
     }
     if &input[0..4] != MAGIC {
-        return Err(KarakuriError::BadMagic);
+        return Err(HyperKError::BadMagic);
     }
     let version = input[4];
     if version != VERSION {
-        return Err(KarakuriError::BadVersion(version));
+        return Err(HyperKError::BadVersion(version));
     }
     let log2 = input[5] as usize;
     if log2 < 16 || log2 > 22 {
-        return Err(KarakuriError::BadVersion(log2 as u8));
+        return Err(HyperKError::BadVersion(log2 as u8));
     }
     // reserved [6..8] must be zero
     if input[6] != 0 || input[7] != 0 {
-        return Err(KarakuriError::BadMagic);
+        return Err(HyperKError::BadMagic);
     }
     let original_size = u64::from_le_bytes([input[8], input[9], input[10], input[11], input[12], input[13], input[14], input[15]]) as usize;
 
@@ -183,7 +183,7 @@ pub fn decompress(input: &[u8]) -> Result<Vec<u8>, KarakuriError> {
 
     while pos < input.len() {
         if pos + BLOCK_HEADER_SIZE > input.len() {
-            return Err(KarakuriError::Truncated);
+            return Err(HyperKError::Truncated);
         }
         let mode = input[pos];
         let expanded_len = u32::from_le_bytes([input[pos+1], input[pos+2], input[pos+3], input[pos+4]]) as usize;
@@ -192,7 +192,7 @@ pub fn decompress(input: &[u8]) -> Result<Vec<u8>, KarakuriError> {
         pos += BLOCK_HEADER_SIZE;
 
         if pos + body_len > input.len() {
-            return Err(KarakuriError::Truncated);
+            return Err(HyperKError::Truncated);
         }
         let body = &input[pos..pos + body_len];
         pos += body_len;
@@ -202,7 +202,7 @@ pub fn decompress(input: &[u8]) -> Result<Vec<u8>, KarakuriError> {
     }
 
     if out.len() != original_size {
-        return Err(KarakuriError::Truncated);
+        return Err(HyperKError::Truncated);
     }
     Ok(out)
 }
@@ -218,7 +218,7 @@ struct Block {
     crc: u32,
 }
 
-fn compress_block(block: &[u8], level: Level) -> Result<Block, KarakuriError> {
+fn compress_block(block: &[u8], level: Level) -> Result<Block, HyperKError> {
     let expanded_len = block.len() as u32;
 
     // Pick the shortest body among all modes; fall back to RAW if nothing wins.
@@ -283,7 +283,7 @@ fn compress_block(block: &[u8], level: Level) -> Result<Block, KarakuriError> {
     Ok(Block { mode, expanded_len, body, crc })
 }
 
-fn decompress_block(mode: u8, body: &[u8], expanded_len: usize, crc: u32) -> Result<Vec<u8>, KarakuriError> {
+fn decompress_block(mode: u8, body: &[u8], expanded_len: usize, crc: u32) -> Result<Vec<u8>, HyperKError> {
     let expanded = match mode {
         MODE_RAW => body.to_vec(),
         MODE_ZSTD => decompress_zstd(body)?,
@@ -291,14 +291,14 @@ fn decompress_block(mode: u8, body: &[u8], expanded_len: usize, crc: u32) -> Res
         MODE_POLY => decompress_poly(body, expanded_len)?,
         MODE_LCG => decompress_lcg(body, expanded_len)?,
         MODE_TMPL => decompress_tmpl(body, expanded_len)?,
-        MODE_CM => return Err(KarakuriError::CmNotImplemented),
-        m => return Err(KarakuriError::BadMode(m)),
+        MODE_CM => return Err(HyperKError::CmNotImplemented),
+        m => return Err(HyperKError::BadMode(m)),
     };
     if expanded.len() != expanded_len {
-        return Err(KarakuriError::Truncated);
+        return Err(HyperKError::Truncated);
     }
     if crc32c_new(&expanded) != crc {
-        return Err(KarakuriError::CrcMismatch);
+        return Err(HyperKError::CrcMismatch);
     }
     Ok(expanded)
 }
@@ -307,14 +307,14 @@ fn decompress_block(mode: u8, body: &[u8], expanded_len: usize, crc: u32) -> Res
 // Helpers
 // =========================================================================
 
-fn compress_zstd(data: &[u8], level: i32) -> Result<Vec<u8>, KarakuriError> {
+fn compress_zstd(data: &[u8], level: i32) -> Result<Vec<u8>, HyperKError> {
     zstd::stream::encode_all(data, level)
-        .map_err(|e| KarakuriError::Zstd(e.to_string()))
+        .map_err(|e| HyperKError::Zstd(e.to_string()))
 }
 
-fn decompress_zstd(data: &[u8]) -> Result<Vec<u8>, KarakuriError> {
+fn decompress_zstd(data: &[u8]) -> Result<Vec<u8>, HyperKError> {
     zstd::stream::decode_all(data)
-        .map_err(|e| KarakuriError::Zstd(e.to_string()))
+        .map_err(|e| HyperKError::Zstd(e.to_string()))
 }
 
 fn is_text_block(block: &[u8]) -> bool {
@@ -367,7 +367,7 @@ fn binomial(n: u64, k: u64) -> u64 {
     r
 }
 
-fn compress_poly(block: &[u8]) -> Result<Vec<u8>, KarakuriError> {
+fn compress_poly(block: &[u8]) -> Result<Vec<u8>, HyperKError> {
     let n = block.len();
     let mut best: Option<Vec<u8>> = None;
     for &w in &[1usize, 2, 4, 8] {
@@ -426,23 +426,23 @@ fn compress_poly(block: &[u8]) -> Result<Vec<u8>, KarakuriError> {
             }
         }
     }
-    best.ok_or_else(|| KarakuriError::BadMode(MODE_POLY))
+    best.ok_or_else(|| HyperKError::BadMode(MODE_POLY))
 }
 
-fn decompress_poly(body: &[u8], expanded_len: usize) -> Result<Vec<u8>, KarakuriError> {
+fn decompress_poly(body: &[u8], expanded_len: usize) -> Result<Vec<u8>, HyperKError> {
     if body.len() < 2 {
-        return Err(KarakuriError::Truncated);
+        return Err(HyperKError::Truncated);
     }
     let w = body[0] as usize;
     let k = body[1] as usize;
     if w == 0 || w > 8 || k == 0 || k > 4 {
-        return Err(KarakuriError::BadMode(MODE_POLY));
+        return Err(HyperKError::BadMode(MODE_POLY));
     }
     let mask: u64 = if w == 8 { u64::MAX } else { (1u64 << (8 * w)) - 1 };
     let word_count = expanded_len / w;
     let tail = expanded_len % w;
     if body.len() < 2 + k * w + tail {
-        return Err(KarakuriError::Truncated);
+        return Err(HyperKError::Truncated);
     }
     let mut d: [u64; 4] = [0; 4];
     for j in 0..k {
@@ -482,7 +482,7 @@ fn modinv_odd_newton(d: u64, bits: u32) -> Option<u64> {
     }
 }
 
-fn compress_lcg(block: &[u8]) -> Result<Vec<u8>, KarakuriError> {
+fn compress_lcg(block: &[u8]) -> Result<Vec<u8>, HyperKError> {
     let n = block.len();
     let mut best: Option<Vec<u8>> = None;
     for (w, bits) in [(4usize, 32u32), (8usize, 64u32)] {
@@ -497,7 +497,7 @@ fn compress_lcg(block: &[u8]) -> Result<Vec<u8>, KarakuriError> {
         if d % 2 == 0 {
             continue; // v1: even difference not supported
         }
-        let inv = modinv_odd_newton(d, bits).ok_or(KarakuriError::BadMode(MODE_LCG))?;
+        let inv = modinv_odd_newton(d, bits).ok_or(HyperKError::BadMode(MODE_LCG))?;
         let a = (x2.wrapping_sub(x1) & mask).wrapping_mul(inv) & mask;
         let c = x1.wrapping_sub(a.wrapping_mul(x0) & mask) & mask;
         // Generate and verify.
@@ -528,23 +528,23 @@ fn compress_lcg(block: &[u8]) -> Result<Vec<u8>, KarakuriError> {
             best = Some(body);
         }
     }
-    best.ok_or_else(|| KarakuriError::BadMode(MODE_LCG))
+    best.ok_or_else(|| HyperKError::BadMode(MODE_LCG))
 }
 
-fn decompress_lcg(body: &[u8], expanded_len: usize) -> Result<Vec<u8>, KarakuriError> {
+fn decompress_lcg(body: &[u8], expanded_len: usize) -> Result<Vec<u8>, HyperKError> {
     if body.len() < 1 {
-        return Err(KarakuriError::Truncated);
+        return Err(HyperKError::Truncated);
     }
     let w = body[0] as usize;
     if w != 4 && w != 8 {
-        return Err(KarakuriError::BadMode(MODE_LCG));
+        return Err(HyperKError::BadMode(MODE_LCG));
     }
     let bits = if w == 8 { 64u32 } else { 32u32 };
     let mask: u64 = if bits == 64 { u64::MAX } else { (1u64 << bits) - 1 };
     let word_count = expanded_len / w;
     let tail = expanded_len % w;
     if body.len() < 1 + 3 * w + tail {
-        return Err(KarakuriError::Truncated);
+        return Err(HyperKError::Truncated);
     }
     let mut x0 = 0u64;
     let mut a = 0u64;
@@ -721,7 +721,7 @@ fn candidate_periods(head: &[u8]) -> Vec<usize> {
     scores.into_iter().take(2).map(|(r, _)| r).collect()
 }
 
-fn compress_xform(block: &[u8], zstd_level: i32) -> Result<Vec<u8>, KarakuriError> {
+fn compress_xform(block: &[u8], zstd_level: i32) -> Result<Vec<u8>, HyperKError> {
     let n = block.len();
     let head = &block[..n.min(4096)];
     let periods = candidate_periods(head);
@@ -766,7 +766,7 @@ fn compress_xform(block: &[u8], zstd_level: i32) -> Result<Vec<u8>, KarakuriErro
     }
 
     if configs.is_empty() {
-        return Err(KarakuriError::BadMode(MODE_XFORM));
+        return Err(HyperKError::BadMode(MODE_XFORM));
     }
 
     // Stage 1: compare on center 4 KiB with zstd level 1.
@@ -786,7 +786,7 @@ fn compress_xform(block: &[u8], zstd_level: i32) -> Result<Vec<u8>, KarakuriErro
     }
 
     let Some(cfg) = best_cfg else {
-        return Err(KarakuriError::BadMode(MODE_XFORM));
+        return Err(HyperKError::BadMode(MODE_XFORM));
     };
 
     // Stage 2: re-verify on center 16 KiB; apply to whole only if >2% smaller.
@@ -797,7 +797,7 @@ fn compress_xform(block: &[u8], zstd_level: i32) -> Result<Vec<u8>, KarakuriErro
     let wide_new = compress_zstd(&wide_trans, zstd_level.min(1)).unwrap_or_default().len();
     if wide_new * 100 >= wide_base * 98 {
         // Not >2% smaller.
-        return Err(KarakuriError::BadMode(MODE_XFORM));
+        return Err(HyperKError::BadMode(MODE_XFORM));
     }
 
     // Apply to whole block.
@@ -815,9 +815,9 @@ fn compress_xform(block: &[u8], zstd_level: i32) -> Result<Vec<u8>, KarakuriErro
     Ok(body)
 }
 
-fn decompress_xform(body: &[u8], expanded_len: usize) -> Result<Vec<u8>, KarakuriError> {
+fn decompress_xform(body: &[u8], expanded_len: usize) -> Result<Vec<u8>, HyperKError> {
     if body.len() < 7 {
-        return Err(KarakuriError::Truncated);
+        return Err(HyperKError::Truncated);
     }
     let bcj = body[0] != 0;
     let diff_w = body[1] as usize;
@@ -829,7 +829,7 @@ fn decompress_xform(body: &[u8], expanded_len: usize) -> Result<Vec<u8>, Karakur
     let transformed = decompress_zstd(zstd_payload)?;
     let out = invert_xform(&transformed, &cfg);
     if out.len() != expanded_len {
-        return Err(KarakuriError::Truncated);
+        return Err(HyperKError::Truncated);
     }
     Ok(out)
 }
@@ -857,18 +857,18 @@ fn zigzag(v: i64) -> u64 {
     ((v << 1) ^ (v >> 63)) as u64
 }
 
-fn compress_tmpl(block: &[u8], zstd_level: i32) -> Result<Vec<u8>, KarakuriError> {
+fn compress_tmpl(block: &[u8], zstd_level: i32) -> Result<Vec<u8>, HyperKError> {
     // Reject blocks containing ANSI escape bytes 0x0E..0x1F.
     if block.iter().any(|&b| (0x0E..=0x1F).contains(&b)) {
-        return Err(KarakuriError::BadMode(MODE_TMPL));
+        return Err(HyperKError::BadMode(MODE_TMPL));
     }
     // Reject if digits < 5%.
     let digit_count = block.iter().filter(|b| b.is_ascii_digit()).count();
     if block.is_empty() || digit_count * 100 < block.len() * 5 {
-        return Err(KarakuriError::BadMode(MODE_TMPL));
+        return Err(HyperKError::BadMode(MODE_TMPL));
     }
 
-    let s = std::str::from_utf8(block).map_err(|_| KarakuriError::BadMode(MODE_TMPL))?;
+    let s = std::str::from_utf8(block).map_err(|_| HyperKError::BadMode(MODE_TMPL))?;
 
     // Split into lines. For each line, replace digit runs with marker + length,
     // and record each number's column index (max 16 columns; 16th+ -> last col).
@@ -978,14 +978,14 @@ fn leb128_len(mut v: u64) -> usize {
     n
 }
 
-fn decompress_tmpl(body: &[u8], expanded_len: usize) -> Result<Vec<u8>, KarakuriError> {
+fn decompress_tmpl(body: &[u8], expanded_len: usize) -> Result<Vec<u8>, HyperKError> {
     if body.len() < 4 {
-        return Err(KarakuriError::Truncated);
+        return Err(HyperKError::Truncated);
     }
     let skel_len = u32::from_le_bytes([body[0], body[1], body[2], body[3]]) as usize;
     let pos_after_header = 4 + 16 * 5; // skel_len + 16 x (1+4)
     if body.len() < pos_after_header + skel_len {
-        return Err(KarakuriError::Truncated);
+        return Err(HyperKError::Truncated);
     }
     let mut col_lens: Vec<u32> = Vec::with_capacity(16);
     let mut col_delta: Vec<u8> = Vec::with_capacity(16);
@@ -1001,7 +1001,7 @@ fn decompress_tmpl(body: &[u8], expanded_len: usize) -> Result<Vec<u8>, Karakuri
     for col in 0..16 {
         let len = col_lens[col] as usize;
         if p + len > body.len() {
-            return Err(KarakuriError::Truncated);
+            return Err(HyperKError::Truncated);
         }
         col_data.push(&body[p..p + len]);
         p += len;
@@ -1040,7 +1040,7 @@ fn decompress_tmpl(body: &[u8], expanded_len: usize) -> Result<Vec<u8>, Karakuri
         let b = skel[i];
         if b == TMPL_MARKER {
             if i + 1 >= skel.len() {
-                return Err(KarakuriError::Truncated);
+                return Err(HyperKError::Truncated);
             }
             let digit_len = skel[i + 1] as usize;
             i += 2;
@@ -1062,12 +1062,12 @@ fn decompress_tmpl(body: &[u8], expanded_len: usize) -> Result<Vec<u8>, Karakuri
 
     let result = out.into_bytes();
     if result.len() != expanded_len {
-        return Err(KarakuriError::Truncated);
+        return Err(HyperKError::Truncated);
     }
     Ok(result)
 }
 
-fn read_leb128(data: &[u8]) -> Result<(u64, usize), KarakuriError> {
+fn read_leb128(data: &[u8]) -> Result<(u64, usize), HyperKError> {
     let mut v: u64 = 0;
     let mut shift = 0u32;
     for (i, &b) in data.iter().enumerate() {
@@ -1077,10 +1077,10 @@ fn read_leb128(data: &[u8]) -> Result<(u64, usize), KarakuriError> {
         }
         shift += 7;
         if shift > 63 {
-            return Err(KarakuriError::Truncated);
+            return Err(HyperKError::Truncated);
         }
     }
-    Err(KarakuriError::Truncated)
+    Err(HyperKError::Truncated)
 }
 
 // =========================================================================
@@ -1126,10 +1126,10 @@ impl BitReader {
     fn new(data: &[u8]) -> Self {
         Self { data: data.to_vec(), pos: 0, bitpos: 0, buf: 0, nbits: 0 }
     }
-    fn read_bit(&mut self) -> Result<u32, KarakuriError> {
+    fn read_bit(&mut self) -> Result<u32, HyperKError> {
         if self.nbits == 0 {
             if self.pos >= self.data.len() {
-                return Err(KarakuriError::Truncated);
+                return Err(HyperKError::Truncated);
             }
             self.buf = self.data[self.pos] as u32;
             self.pos += 1;
@@ -1153,7 +1153,7 @@ impl ArithEncoder {
     fn new() -> Self {
         Self { low: 0, high: 0xFFFFFFFF, out: BitWriter::new() }
     }
-    fn encode_bit(&mut self, bit: u32, p0: u16) -> Result<(), KarakuriError> {
+    fn encode_bit(&mut self, bit: u32, p0: u16) -> Result<(), HyperKError> {
         // p0 = probability of bit 0 in 12 bits (0..=4095)
         let p0 = p0.min(4095).max(1);
         let range = self.high.wrapping_sub(self.low).wrapping_add(1);
@@ -1181,7 +1181,7 @@ impl ArithEncoder {
         }
         Ok(())
     }
-    fn finish(mut self) -> Result<Vec<u8>, KarakuriError> {
+    fn finish(mut self) -> Result<Vec<u8>, HyperKError> {
         // Output enough bits to disambiguate.
         // Emit low + 32 bits of zeros approximation.
         let mut v = self.low;
@@ -1201,7 +1201,7 @@ struct ArithDecoder {
 }
 
 impl ArithDecoder {
-    fn new(data: &[u8]) -> Result<Self, KarakuriError> {
+    fn new(data: &[u8]) -> Result<Self, HyperKError> {
         let mut inn = BitReader::new(data);
         let mut value = 0u32;
         for _ in 0..32 {
@@ -1209,7 +1209,7 @@ impl ArithDecoder {
         }
         Ok(Self { low: 0, high: 0xFFFFFFFF, value, inn })
     }
-    fn decode_bit(&mut self, p0: u16) -> Result<u32, KarakuriError> {
+    fn decode_bit(&mut self, p0: u16) -> Result<u32, HyperKError> {
         let p0 = p0.min(4095).max(1);
         let range = self.high.wrapping_sub(self.low).wrapping_add(1);
         let split = self.low.wrapping_add((range as u64 * p0 as u64 / 4096) as u32);
@@ -1294,7 +1294,7 @@ fn hash_bytes(b: &[u8]) -> u64 {
     h
 }
 
-fn compress_cm(block: &[u8]) -> Result<Vec<u8>, KarakuriError> {
+fn compress_cm(block: &[u8]) -> Result<Vec<u8>, HyperKError> {
     let max_order = 6;
     let mut model = ContextModel::new(max_order);
     let mut enc = ArithEncoder::new();
@@ -1336,9 +1336,9 @@ fn compress_cm(block: &[u8]) -> Result<Vec<u8>, KarakuriError> {
     Ok(body)
 }
 
-fn decompress_cm(_body: &[u8], _expanded_len: usize) -> Result<Vec<u8>, KarakuriError> {
+fn decompress_cm(_body: &[u8], _expanded_len: usize) -> Result<Vec<u8>, HyperKError> {
     // CM decode mirrors encode but is not yet fully wired; return error.
-    Err(KarakuriError::CmNotImplemented)
+    Err(HyperKError::CmNotImplemented)
 }
 
 #[cfg(test)]

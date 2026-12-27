@@ -29,7 +29,7 @@ pub const VERSION_V1: u16 = 1;
 pub const VERSION_V2: u16 = 2;
 
 pub const CODEC_NONE: u8 = 0;
-pub const CODEC_ZSTD: u8 = 1;
+pub const CODEC_HYPERK: u8 = 1;
 
 pub const DEFAULT_BLOCK_SIZE: u32 = 4 * 1024 * 1024; // 4 MiB (v1 default)
 pub const DEFAULT_CHUNK_AVG: u32 = 1 * 1024 * 1024; // 1 MiB (v2 default)
@@ -524,7 +524,7 @@ mod tests {
         let cr = ChunkRecord {
             comp_len: 1000,
             raw_len: 4096,
-            codec: CODEC_ZSTD,
+            codec: CODEC_HYPERK,
             blake3,
         };
         let enc = cr.encode();
@@ -543,7 +543,7 @@ mod tests {
             offset: 0x1234_5678_9abc_def0,
             comp_len: 1000,
             raw_len: 4096,
-            codec: CODEC_ZSTD,
+            codec: CODEC_HYPERK,
             blake3: [0xcd; 32],
         };
         let mut buf = Vec::new();
