@@ -592,6 +592,25 @@ fn bcj_transform(data: &[u8]) -> Vec<u8> {
     out
 }
 
+fn inverse_bcj_transform(data: &[u8]) -> Vec<u8> {
+    // Convert absolute addresses back to x86 E8/E9 relative offsets.
+    let mut out = data.to_vec();
+    let mut i = 0usize;
+    let n = data.len();
+    while i + 5 <= n {
+        let b = data[i];
+        if b == 0xE8 || b == 0xE9 {
+            let abs = u32::from_le_bytes([data[i + 1], data[i + 2], data[i + 3], data[i + 4]]) as i64;
+            let rel = abs - (i as i64 + 5);
+            out[i + 1..i + 5].copy_from_slice(&(rel as u32).to_le_bytes());
+            i += 5;
+        } else {
+            i += 1;
+        }
+    }
+    out
+}
+
 fn diff_transform(data: &[u8], w: usize, lag_words: usize, k: usize) -> Vec<u8> {
     // y_i = x_i - x_{i-lag} (mod 2^(8w)) on word indices, k times, backward.
     // Tail bytes (n % w) are left untouched.
@@ -696,7 +715,7 @@ fn invert_xform(data: &[u8], cfg: &XFormConfig) -> Vec<u8> {
         out = inverse_diff_transform(&out, cfg.diff_w, cfg.diff_lag, cfg.diff_k);
     }
     if cfg.bcj {
-        out = bcj_transform(&out); // BCJ is self-inverse in structure (absolute->relative needs position, but we only applied absolute->relative on encode; decode is relative->absolute which is the same formula applied again? Not exactly symmetric. We treat BCJ as best-effort.)
+        out = inverse_bcj_transform(&out); // 絶対→相対の逆変換
     }
     out
 }
@@ -858,8 +877,8 @@ fn zigzag(v: i64) -> u64 {
 }
 
 fn compress_tmpl(block: &[u8], zstd_level: i32) -> Result<Vec<u8>, HyperKError> {
-    // Reject blocks containing ANSI escape bytes 0x0E..0x1F.
-    if block.iter().any(|&b| (0x0E..=0x1F).contains(&b)) {
+    // Reject control bytes 0x0E..0x1F, and CR 0x0D (collides with TMPL_MARKER).
+    if block.iter().any(|&b| (0x0E..=0x1F).contains(&b) || b == 0x0D) {
         return Err(HyperKError::BadMode(MODE_TMPL));
     }
     // Reject if digits < 5%.
@@ -872,38 +891,48 @@ fn compress_tmpl(block: &[u8], zstd_level: i32) -> Result<Vec<u8>, HyperKError> 
 
     // Split into lines. For each line, replace digit runs with marker + length,
     // and record each number's column index (max 16 columns; 16th+ -> last col).
-    let mut skeleton = String::new();
+    let mut skeleton: Vec<u8> = Vec::new();
     // columns[col] = list of (is_delta, values) but we build per-column raw/diff.
     let mut col_values: Vec<Vec<i64>> = vec![Vec::new(); 16];
 
-    for line in s.split('\n') {
-        let mut col_idx: usize = 0;
-        let mut chars = line.char_indices().peekable();
-        while let Some((pos, ch)) = chars.next() {
-            if ch.is_ascii_digit() {
-                // Read the full digit run.
-                let mut end = pos;
-                while let Some((np, nc)) = chars.peek() {
-                    if nc.is_ascii_digit() {
-                        end = *np;
-                        chars.next();
-                    } else {
-                        break;
-                    }
-                }
-                let run = &line[pos..=end];
-                let val: i64 = run.parse().unwrap_or(0);
-                let col = col_idx.min(15);
-                col_values[col].push(val);
-                skeleton.push_str(&format!("{}{}", TMPL_MARKER as char, run.len()));
-                col_idx += 1;
-                // skip to end
-                let _ = end;
-            } else {
-                skeleton.push(ch);
-            }
+    // Walk the whole string once: '\n' resets the column index and is preserved
+    // verbatim (no extra newline is appended). Digit runs are replaced with
+    // TMPL_MARKER + a single length byte so the skeleton stays byte-reversible.
+    let mut chars = s.char_indices().peekable();
+    let mut col_idx: usize = 0;
+    while let Some((pos, ch)) = chars.next() {
+        if ch == '\n' {
+            skeleton.push(b'\n');
+            col_idx = 0;
+            continue;
         }
-        skeleton.push('\n');
+        if ch.is_ascii_digit() {
+            // Read the full digit run.
+            let mut end = pos;
+            while let Some((np, nc)) = chars.peek() {
+                if nc.is_ascii_digit() {
+                    end = *np;
+                    chars.next();
+                } else {
+                    break;
+                }
+            }
+            let run_len = end - pos + 1;
+            if run_len > 255 {
+                return Err(HyperKError::BadMode(MODE_TMPL));
+            }
+            let run = &s[pos..=end];
+            let val: i64 = run.parse().unwrap_or(0);
+            let col = col_idx.min(15);
+            col_values[col].push(val);
+            skeleton.push(TMPL_MARKER);
+            skeleton.push(run_len as u8);
+            col_idx += 1;
+            // skip to end
+            let _ = end;
+        } else {
+            skeleton.extend_from_slice(ch.encode_utf8(&mut [0u8; 4]).as_bytes());
+        }
     }
 
     // Build per-column encoded data: choose raw or zigzag-diff, whichever shorter (LEB128).
@@ -935,7 +964,7 @@ fn compress_tmpl(block: &[u8], zstd_level: i32) -> Result<Vec<u8>, HyperKError> 
     }
 
     // Layout: skel_len u32 | {is_delta u8, col_len u32} x 16 | skeleton | columns 0..15
-    let skel_bytes = skeleton.into_bytes();
+    let skel_bytes = skeleton;
     let mut body = Vec::new();
     body.extend_from_slice(&(skel_bytes.len() as u32).to_le_bytes());
     for col in 0..16 {
@@ -979,6 +1008,8 @@ fn leb128_len(mut v: u64) -> usize {
 }
 
 fn decompress_tmpl(body: &[u8], expanded_len: usize) -> Result<Vec<u8>, HyperKError> {
+    // The body is stored as a zstd frame of the raw skeleton+column layout.
+    let body = decompress_zstd(body)?;
     if body.len() < 4 {
         return Err(HyperKError::Truncated);
     }
@@ -1049,14 +1080,14 @@ fn decompress_tmpl(body: &[u8], expanded_len: usize) -> Result<Vec<u8>, HyperKEr
             let val = col_values[col].get(cursor).copied().unwrap_or(0);
             col_cursor[col] = cursor + 1;
             col_idx += 1;
-            out.push_str(&val.to_string());
-            // digit_len is informational; we re-emit the value's decimal form.
-            // Zero-padding: spec says digit count lets us restore zero padding, but we
-            // only have the numeric value; emit canonical decimal.
-            let _ = digit_len;
+            // Restore original digit width (zero padding) from the recorded length.
+            out.push_str(&format!("{:01$}", val, digit_len));
         } else {
             out.push(b as char);
             i += 1;
+            if b == b'\n' {
+                col_idx = 0;
+            }
         }
     }
 
@@ -1405,5 +1436,45 @@ mod tests {
         // flip a byte in the first block body (after header)
         bad[FILE_HEADER_SIZE + BLOCK_HEADER_SIZE] ^= 0xff;
         assert!(decompress(&bad).is_err());
+    }
+
+    // Bug fix: TMPL not reversible across multiple lines (col_idx must reset per line).
+    #[test]
+    fn roundtrip_tmpl_multi_line() {
+        // Synthetic log: multiple lines, each with numeric columns.
+        let lines: Vec<String> = (0..50)
+            .map(|i| format!("ts={} level={} msg=processed {} items\n", i * 1000, i % 3, i * 7))
+            .collect();
+        let data: Vec<u8> = lines.concat().into_bytes();
+        for level in [Level::Fast, Level::Default, Level::Mid] {
+            let enc = compress(&data, level).unwrap();
+            let dec = decompress(&enc).unwrap();
+            assert_eq!(dec, data, "TMPL roundtrip failed for level {:?}", level);
+        }
+    }
+
+    // Bug fix: BCJ must invert to relative offsets on decode, not re-apply absolute transform.
+    #[test]
+    fn roundtrip_bcj_e8e9() {
+        // 300 KB of data with frequent x86 E8/E9 call/jmp opcodes.
+        let mut data = Vec::with_capacity(300 * 1024);
+        let mut addr: u32 = 0x401000;
+        for _ in 0..(300 * 1024 / 5) {
+            // E8 rel32 call
+            data.push(0xE8);
+            let target = addr.wrapping_add(0x1000);
+            let rel = target.wrapping_sub(addr.wrapping_add(5));
+            data.extend_from_slice(&rel.to_le_bytes());
+            addr = addr.wrapping_add(5);
+            // some filler bytes
+            data.push(0x90); // nop
+            data.push(0x90);
+            addr = addr.wrapping_add(2);
+        }
+        for level in [Level::Fast, Level::Default, Level::Mid] {
+            let enc = compress(&data, level).unwrap();
+            let dec = decompress(&enc).unwrap();
+            assert_eq!(dec, data, "BCJ roundtrip failed for level {:?}", level);
+        }
     }
 }

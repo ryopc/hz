@@ -307,3 +307,39 @@ fn test_single_file_create_extract_roundtrip() {
 
     assert_eq!(read_file(&extract_out.join(file_name)), data);
 }
+
+// Bug fix: checked_sub(20) underflow in recover_footer for small archives.
+// When the archive is smaller than one 4 KiB scan block, read_start == 0.
+// If the footer magic is at offset >= 20 within the block, the old code
+// `read_start.checked_sub(20)` returns None and recovery fails.
+#[test]
+fn test_recover_footer_small_archive() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = src_dir(&dir);
+    write_file(root.join("small.txt"), b"small content for footer recovery test");
+
+    let archive = dir.path().join("test.hz");
+    let writer = Writer::with_default_chunk_avg();
+    writer.create(&archive, &[root.to_path_buf()]).unwrap();
+
+    let len = std::fs::metadata(&archive).unwrap().len();
+    assert!(len < 4096, "archive must be smaller than one scan block, got {}", len);
+
+    // Append trailing garbage after the footer so the direct trailing-footer read
+    // fails and footer recovery (scanning backward for "HZ1E") is exercised.
+    // For a sub-4 KiB archive the scan starts at read_start = 0, so the old
+    // `read_start.checked_sub(20)` underflows and skips the only candidate.
+    let mut bytes = read_file(&archive);
+    bytes.extend_from_slice(b"trailing-garbage-bytes-after-footer");
+    std::fs::write(&archive, &bytes).unwrap();
+
+    // Reader::open should recover the footer and succeed.
+    let reader = hz::Reader::open(&archive).unwrap();
+    assert!(!reader.entries().is_empty(), "reader opened successfully");
+
+    let extract_out = dir.path().join("out");
+    std::fs::create_dir_all(&extract_out).unwrap();
+    let mut out = std::fs::File::create(extract_out.join("small.txt")).unwrap();
+    reader.extract_to("small.txt", &mut out).unwrap();
+    assert_eq!(read_file(&extract_out.join("small.txt")), b"small content for footer recovery test");
+}

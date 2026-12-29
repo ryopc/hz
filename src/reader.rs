@@ -486,7 +486,8 @@ fn recover_footer(path: &Path, len: u64) -> Result<Footer, Error> {
         for i in 0..window.len().saturating_sub(3) {
             if &window[i..i + 4] == MAGIC {
                 // Footer magic sits at footer offset 20..24, so footer starts at read_start + i - 20.
-                let footer_start = read_start.checked_sub(20).and_then(|b| b.checked_add(i as u64));
+                // Add first to avoid underflow when read_start < 20.
+                let footer_start = read_start.checked_add(i as u64).and_then(|b| b.checked_sub(20));
                 if let Some(fs) = footer_start {
                     candidates.push(fs);
                 }
