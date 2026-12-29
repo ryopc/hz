@@ -651,32 +651,35 @@ fn inverse_diff_transform(data: &[u8], w: usize, lag_words: usize, k: usize) -> 
 }
 
 fn sort_transform(data: &[u8], r: usize) -> Vec<u8> {
-    // Transpose records of length R: out[j*m + i] = in[i*R + j], m = n / R.
+    // Transpose: view `data` as `m = n / r` records of length `r`, and emit
+    // `r` records of length `m`.  output record `j`, position `i` =
+    // input record `i`, position `j`.
     let n = data.len();
     if r == 0 || n % r != 0 {
         return data.to_vec();
     }
     let m = n / r;
     let mut out = vec![0u8; n];
-    for i in 0..r {
-        for j in 0..m {
-            out[j * r + i] = data[i * r + j];
+    for i in 0..m {
+        for j in 0..r {
+            out[j * m + i] = data[i * r + j];
         }
     }
     out
 }
 
 fn inverse_sort_transform(data: &[u8], r: usize) -> Vec<u8> {
-    // Inverse of transpose: in[i*R + j] = out[j*m + i].
+    // Inverse of sort_transform: output record `i`, position `j` =
+    // transformed record `j`, position `i`.
     let n = data.len();
     if r == 0 || n % r != 0 {
         return data.to_vec();
     }
     let m = n / r;
     let mut out = vec![0u8; n];
-    for i in 0..r {
-        for j in 0..m {
-            out[i * r + j] = data[j * r + i];
+    for j in 0..r {
+        for i in 0..m {
+            out[i * r + j] = data[j * m + i];
         }
     }
     out
@@ -1063,7 +1066,7 @@ fn decompress_tmpl(body: &[u8], expanded_len: usize) -> Result<Vec<u8>, HyperKEr
     }
 
     // Reconstruct skeleton, replacing marker+length with the next value from the column.
-    let mut out = String::new();
+    let mut out: Vec<u8> = Vec::new();
     let mut col_cursor: Vec<usize> = vec![0; 16];
     let mut col_idx: usize = 0;
     let mut i = 0usize;
@@ -1077,13 +1080,13 @@ fn decompress_tmpl(body: &[u8], expanded_len: usize) -> Result<Vec<u8>, HyperKEr
             i += 2;
             let col = col_idx.min(15);
             let cursor = col_cursor[col];
-            let val = col_values[col].get(cursor).copied().unwrap_or(0);
+            let val = col_values[col].get(cursor).copied().ok_or(HyperKError::Truncated)?;
             col_cursor[col] = cursor + 1;
             col_idx += 1;
             // Restore original digit width (zero padding) from the recorded length.
-            out.push_str(&format!("{:01$}", val, digit_len));
+            out.extend_from_slice(format!("{:01$}", val, digit_len).as_bytes());
         } else {
-            out.push(b as char);
+            out.push(b);
             i += 1;
             if b == b'\n' {
                 col_idx = 0;
@@ -1091,7 +1094,7 @@ fn decompress_tmpl(body: &[u8], expanded_len: usize) -> Result<Vec<u8>, HyperKEr
         }
     }
 
-    let result = out.into_bytes();
+    let result = out;
     if result.len() != expanded_len {
         return Err(HyperKError::Truncated);
     }
@@ -1476,5 +1479,50 @@ mod tests {
             let dec = decompress(&enc).unwrap();
             assert_eq!(dec, data, "BCJ roundtrip failed for level {:?}", level);
         }
+    }
+
+    // Bug fix: sort_transform / inverse_sort_transform index math was swapped,
+    // causing most of the data to be read from the wrong place (or not at all).
+    #[test]
+    fn sort_transform_roundtrip() {
+        for r in 1..=16usize {
+            for n in [0, 1, 7, 63, 64, 100, 1024, 300 * 1024] {
+                if n % r != 0 {
+                    continue;
+                }
+                let data: Vec<u8> = (0..n).map(|i| (i.wrapping_mul(37) ^ (i >> 3)) as u8).collect();
+                let st = sort_transform(&data, r);
+                let it = inverse_sort_transform(&st, r);
+                assert_eq!(it, data, "sort roundtrip failed r={} n={}", r, n);
+            }
+        }
+    }
+
+    // Bug fix: TMPL must pass non-ASCII bytes through verbatim, not as `b as char`
+    // (which changes byte length for UTF-8 continuation bytes).
+    #[test]
+    fn roundtrip_tmpl_non_ascii() {
+        // Digit-rich (so TMPL is selected) with UTF-8 multi-byte chars interleaved.
+        let s: String = (0..200)
+            .map(|i| format!("{:010}☃{:010}\n", i, i * 2))
+            .collect();
+        let data: Vec<u8> = s.into_bytes();
+        let enc = compress(&data, Level::Default).unwrap();
+        let dec = decompress(&enc).unwrap();
+        assert_eq!(dec, data, "TMPL non-ASCII roundtrip failed");
+    }
+
+    // Bug fix: decompress_tmpl must not silently substitute 0 when a column runs
+    // out of values; that corrupts large / multi-column numeric data.
+    #[test]
+    fn roundtrip_tmpl_large_numbers() {
+        // Wide rows with many numeric columns (some > i32 range, zero-padded).
+        let lines: Vec<String> = (0..30)
+            .map(|i| format!("{:010} {:010} {:010} {:010}\n", i * 1_000_000, i * 2_000_000, i * 3_000_000, i * 4_000_000))
+            .collect();
+        let data: Vec<u8> = lines.concat().into_bytes();
+        let enc = compress(&data, Level::Default).unwrap();
+        let dec = decompress(&enc).unwrap();
+        assert_eq!(dec, data, "TMPL large-number roundtrip failed");
     }
 }
