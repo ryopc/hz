@@ -925,7 +925,7 @@ fn compress_tmpl(block: &[u8], zstd_level: i32) -> Result<Vec<u8>, HyperKError> 
                 return Err(HyperKError::BadMode(MODE_TMPL));
             }
             let run = &s[pos..=end];
-            let val: i64 = run.parse().unwrap_or(0);
+            let val: i64 = run.parse().map_err(|_| HyperKError::BadMode(MODE_TMPL))?;
             let col = col_idx.min(15);
             col_values[col].push(val);
             skeleton.push(TMPL_MARKER);
